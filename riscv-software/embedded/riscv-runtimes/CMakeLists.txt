@@ -10,9 +10,7 @@
 #
 # Changes:
 #   - Modified for building RISC-V compiler
-#   - Support only C library newlib
 #   - Removed all tests
-#   - Build only on linux
 
 # CMake build for a library variant, combining a chosen C library
 # with builtins from compiler-rt and libcx/libcxxabi/libunwind
@@ -28,7 +26,7 @@ cmake_path(SET llvmproject_src_dir NORMALIZE "${TOOLCHAIN_SOURCE_DIR}/../..")
 
 # CMake arguments are loaded from the JSON file depending on which C
 # library is used, so this must be set before the JSON is processed.
-set(C_LIBRARY "newlib" CACHE STRING "Which C library to use.")
+set(C_LIBRARY "llvmlibc" CACHE STRING "Which C library to use.")
 set_property(CACHE C_LIBRARY PROPERTY STRINGS picolibc newlib newlib-nano llvmlibc)
 
 set(VARIANT_JSON "" CACHE STRING "JSON file to load args from.")

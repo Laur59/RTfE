@@ -10,9 +10,7 @@
 #
 # Changes:
 #   - Modified for building RISC-V compiler
-#   - Support only C library newlib
 #   - Removed all tests
-#   - Build only on linux
 
 # CMake build for a multilib layout of library variants, with each
 # variant in a subdirectory and a multilib.yaml file to map flags to
@@ -30,7 +28,7 @@ cmake_path(SET llvmproject_src_dir NORMALIZE "${TOOLCHAIN_SOURCE_DIR}/../..")
 # Cache variables to be set by user
 set(MULTILIB_JSON "" CACHE STRING "JSON file to load library definitions from.")
 set(ENABLE_VARIANTS "all" CACHE STRING "Semicolon separated list of variants to build, or \"all\". Must match entries in the json.")
-set(C_LIBRARY "newlib" CACHE STRING "Which C library to use.")
+set(C_LIBRARY "llvmlibc" CACHE STRING "Which C library to use.")
 set_property(CACHE C_LIBRARY PROPERTY STRINGS picolibc newlib newlib-nano llvmlibc)
 set(PROJECT_PREFIX "${CMAKE_BINARY_DIR}/lib-builds" CACHE STRING "Directory to build subprojects in.")
 option(

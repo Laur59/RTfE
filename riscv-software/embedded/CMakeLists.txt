@@ -123,10 +123,10 @@ set(PARALLEL_LIB_BUILD_LEVELS
     "If ENABLE_PARALLEL_LIB_BUILD is ON, this number of processes will be assigned to each variant built."
 )
 
-option(LLVM_TOOLCHAIN_ENABLE_PICOLIBC "Enable building picolibc runtime" ON)
+option(LLVM_TOOLCHAIN_ENABLE_PICOLIBC "Enable building picolibc runtime" OFF)
 option(LLVM_TOOLCHAIN_ENABLE_NEWLIB "Enable building newlib runtime" OFF)
 option(LLVM_TOOLCHAIN_ENABLE_NEWLIB_NANO "Enable building newlib-nano runtime" OFF)
-option(LLVM_TOOLCHAIN_ENABLE_LLVMLIBC "Enable building LLVM libc runtime" OFF)
+option(LLVM_TOOLCHAIN_ENABLE_LLVMLIBC "Enable building LLVM libc runtime" ON)
 
 if(ENABLE_PARALLEL_LIB_CONFIG
     AND LLVM_TOOLCHAIN_ENABLE_LLVMLIBC
