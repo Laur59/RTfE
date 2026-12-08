@@ -748,18 +748,24 @@ void MemorySanitizer::createUserspaceApi(Module &M,
   IRBuilder<> IRB(M);
 
   // Create the callback.
-  // FIXME: this function should have "Cold" calling conv,
-  // which is not yet implemented.
+  AttrBuilder WarnAttrs(*C);
+  WarnAttrs.addAttribute(Attribute::NoUnwind);
+  WarnAttrs.addAttribute(Attribute::Cold);
+  if (!Recover)
+    WarnAttrs.addAttribute(Attribute::NoReturn);
   if (TrackOrigins) {
     StringRef WarningFnName = Recover ? "__msan_warning_with_origin"
                                       : "__msan_warning_with_origin_noreturn";
-    WarningFn = M.getOrInsertFunction(WarningFnName,
-                                      TLI.getAttrList(C, {0}, /*Signed=*/false),
-                                      IRB.getVoidTy(), IRB.getInt32Ty());
+    AttributeList WarnAL = TLI.getAttrList(C, {0}, /*Signed=*/false)
+                               .addFnAttributes(*C, WarnAttrs);
+    WarningFn = M.getOrInsertFunction(WarningFnName, WarnAL, IRB.getVoidTy(),
+                                      IRB.getInt32Ty());
   } else {
     StringRef WarningFnName =
         Recover ? "__msan_warning" : "__msan_warning_noreturn";
-    WarningFn = M.getOrInsertFunction(WarningFnName, IRB.getVoidTy());
+    AttributeList WarnAL =
+        AttributeList::get(*C, AttributeList::FunctionIndex, WarnAttrs);
+    WarningFn = M.getOrInsertFunction(WarningFnName, WarnAL, IRB.getVoidTy());
   }
 
   // Create the global TLS variables.
@@ -2786,6 +2792,23 @@ struct MemorySanitizerVisitor : public InstVisitor<MemorySanitizerVisitor> {
                             : Ty->getPrimitiveSizeInBits();
   }
 
+  Value *CreateScalableShadowCast(IRBuilder<> &IRB, Value *V,
+                                  ScalableVectorType *DstVTy, bool Signed) {
+    Type *SrcTy = V->getType();
+    auto *SrcVTy = dyn_cast<VectorType>(SrcTy);
+    assert(SrcTy->isIntOrIntVectorTy() &&
+           DstVTy->getElementType()->isIntegerTy() && "Invalid shadow type");
+    assert(
+        (!SrcVTy || SrcVTy->getElementCount() == DstVTy->getElementCount()) &&
+        "Unsupported scalable shadow cast");
+    Type *CastTy = SrcVTy ? DstVTy : DstVTy->getElementType();
+    if (SrcTy->getScalarSizeInBits() > CastTy->getScalarSizeInBits())
+      V = IRB.CreateSExt(IRB.CreateICmpNE(V, getCleanShadow(V)), CastTy);
+    else
+      V = IRB.CreateIntCast(V, CastTy, Signed);
+    return SrcVTy ? V : IRB.CreateVectorSplat(DstVTy->getElementCount(), V);
+  }
+
   /// Cast between two shadow types, extending or truncating as
   /// necessary.
   Value *CreateShadowCast(IRBuilder<> &IRB, Value *V, Type *dstTy,
@@ -2793,6 +2816,8 @@ struct MemorySanitizerVisitor : public InstVisitor<MemorySanitizerVisitor> {
     Type *srcTy = V->getType();
     if (srcTy == dstTy)
       return V;
+    if (auto *DstVTy = dyn_cast<ScalableVectorType>(dstTy))
+      return CreateScalableShadowCast(IRB, V, DstVTy, Signed);
     size_t srcSizeInBits = VectorOrPrimitiveTypeSizeInBits(srcTy);
     size_t dstSizeInBits = VectorOrPrimitiveTypeSizeInBits(dstTy);
     if (srcSizeInBits > 1 && dstSizeInBits == 1)
@@ -3010,31 +3035,25 @@ struct MemorySanitizerVisitor : public InstVisitor<MemorySanitizerVisitor> {
   // multiplication by 0, which may occur in some elements of a vector operand.
   void handleMulByConstant(BinaryOperator &I, Constant *ConstArg,
                            Value *OtherArg) {
-    Constant *ShadowMul;
-    Type *Ty = ConstArg->getType();
-    if (auto *VTy = dyn_cast<VectorType>(Ty)) {
-      unsigned NumElements = cast<FixedVectorType>(VTy)->getNumElements();
-      Type *EltTy = VTy->getElementType();
-      SmallVector<Constant *, 16> Elements;
-      for (unsigned Idx = 0; Idx < NumElements; ++Idx) {
-        if (ConstantInt *Elt =
-                dyn_cast<ConstantInt>(ConstArg->getAggregateElement(Idx))) {
-          const APInt &V = Elt->getValue();
-          APInt V2 = APInt(V.getBitWidth(), 1) << V.countr_zero();
-          Elements.push_back(ConstantInt::get(EltTy, V2));
-        } else {
-          Elements.push_back(ConstantInt::get(EltTy, 1));
-        }
-      }
-      ShadowMul = ConstantVector::get(Elements);
-    } else {
-      if (ConstantInt *Elt = dyn_cast<ConstantInt>(ConstArg)) {
+    auto GetShadowMul = [](Constant *C, Type *Ty) -> Constant * {
+      if (auto *Elt = dyn_cast_if_present<ConstantInt>(C)) {
         const APInt &V = Elt->getValue();
         APInt V2 = APInt(V.getBitWidth(), 1) << V.countr_zero();
-        ShadowMul = ConstantInt::get(Ty, V2);
-      } else {
-        ShadowMul = ConstantInt::get(Ty, 1);
+        return ConstantInt::get(Ty, V2);
       }
+      return ConstantInt::get(Ty, 1);
+    };
+    Constant *ShadowMul;
+    Type *Ty = ConstArg->getType();
+    if (auto *VTy = dyn_cast<FixedVectorType>(Ty)) {
+      SmallVector<Constant *, 16> Elements;
+      for (unsigned Idx = 0, E = VTy->getNumElements(); Idx < E; ++Idx)
+        Elements.push_back(GetShadowMul(ConstArg->getAggregateElement(Idx),
+                                        VTy->getElementType()));
+      ShadowMul = ConstantVector::get(Elements);
+    } else {
+      ShadowMul = GetShadowMul(
+          Ty->isVectorTy() ? ConstArg->getSplatValue() : ConstArg, Ty);
     }
 
     IRBuilder<> IRB(&I);
